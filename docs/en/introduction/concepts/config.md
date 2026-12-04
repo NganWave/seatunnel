@@ -401,7 +401,7 @@ sink {
 - If the value is a map type, you can pass it as a JSON string, which supports arrays and JSON objects nested to any depth. You can format the parameter value by enclosing in a pair of single quotes as follows:
 
   `-i mysql_properties='{"connectTimeout":"5000","connectionTimeZone":"UTC","serverTimezone":"UTC","useSSL":"false","allowPublicKeyRetrieval":"true"}'`
-- JSON parameter values are compatible with HOCON syntax: an equals sign (`=`) can be used instead of a colon (`:`). For example, a='{"k1"="v1","k2"="v2"}' is equivalent to a='{"k1":"v1","k2":"v2"}', but using a colon is still recommended.
+- JSON parameter values are compatible with HOCON syntax: an equals sign (`=`) can be used instead of a colon (`:`). For example, `a='{"k1"="v1","k2"="v2"}'` is equivalent to `a='{"k1":"v1","k2":"v2"}'`, but using a colon is still recommended. Please note that only the standard JSON format will be strictly enforced in future releases.
 - If the value is an array with map inside, json parameters should be enclosed in single quotes (`\'`):
 
   `-i table_list=['{"table_path":"movie_lens.tags_test"}','{"table_path":"movie_lens.ml_*","use_regex":"true"}']`
