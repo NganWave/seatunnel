@@ -18,6 +18,8 @@
 package org.apache.seatunnel.common.utils;
 
 import org.apache.seatunnel.shade.com.typesafe.config.ConfigException;
+import org.apache.seatunnel.shade.com.typesafe.config.ConfigObject;
+import org.apache.seatunnel.shade.com.typesafe.config.ConfigValue;
 import org.apache.seatunnel.shade.org.apache.commons.lang3.StringUtils;
 
 import org.junit.jupiter.api.Assertions;
@@ -26,6 +28,7 @@ import org.junit.jupiter.api.Test;
 import java.util.List;
 import java.util.Map;
 
+import static org.apache.seatunnel.common.utils.ConfigValueUtils.isStructured;
 import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -116,12 +119,24 @@ public class ConfigValueUtilsTest {
     }
 
     @Test
-    void testParseValueAsMapWithCompatibleJsonFormat() {
-        // right json format should end with '}'
+    void testParseValueAsMapWithHoconCompatibleJsonFormatThrowsException() {
         String value = "{\"k1\"=\"v1\",\"k2\":\"v2\"}";
-        Object result = ConfigValueUtils.parseValue(value).unwrapped();
+        boolean isStructured = isStructured(value);
+        Assertions.assertEquals(true, isStructured);
+        Assertions.assertThrows(
+                ConfigValueUtils.StructuredValueParseException.class,
+                () -> ConfigValueUtils.parseValue(value).unwrapped());
+    }
 
-        Assertions.assertEquals(((Map) result).size(), 2);
+    @Test
+    void testParseJsonWithPlaceholderValue() {
+        String value = "{\"k1\":\"v1\",\"k2\":${test}_v2}";
+
+        assertTrue(isStructured(value));
+
+        ConfigValue parsedValue = ConfigValueUtils.parseValue(value);
+        Assertions.assertInstanceOf(ConfigObject.class, parsedValue);
+        Assertions.assertThrows(ConfigException.NotResolved.class, parsedValue::unwrapped);
     }
 
     @Test
@@ -130,7 +145,7 @@ public class ConfigValueUtilsTest {
          * parsed as string for backward compatibility
          */
         String value = "{k1,k2,[k3,k4]}";
-        boolean isStructured = ConfigValueUtils.isStructured(value);
+        boolean isStructured = isStructured(value);
         Object result = ConfigValueUtils.parseValue(value).unwrapped();
         Assertions.assertFalse(isStructured);
         Assertions.assertEquals(value, result);
@@ -139,7 +154,7 @@ public class ConfigValueUtilsTest {
     @Test
     void testParseValueThrowsForStructuredNonJson() {
         String value = "{\"k1\":}";
-        boolean isStructured = ConfigValueUtils.isStructured(value);
+        boolean isStructured = isStructured(value);
         Assertions.assertTrue(isStructured);
         Assertions.assertThrows(
                 ConfigValueUtils.StructuredValueParseException.class,
@@ -150,7 +165,7 @@ public class ConfigValueUtilsTest {
     void testParseValueThrowsForStructuredNonJson2() {
         // value of table_path option must be inside quotes
         String tableList = "[{\"table_path\":db.t_*,\"use_regex\":\"true\"}]";
-        boolean isStructured = ConfigValueUtils.isStructured(tableList);
+        boolean isStructured = isStructured(tableList);
         Assertions.assertTrue(isStructured);
         Assertions.assertThrows(
                 ConfigValueUtils.StructuredValueParseException.class,

@@ -17,7 +17,10 @@
 
 package org.apache.seatunnel.common.utils;
 
-import org.apache.seatunnel.shade.com.typesafe.config.Config;
+import org.apache.seatunnel.shade.com.fasterxml.jackson.core.JsonLocation;
+import org.apache.seatunnel.shade.com.fasterxml.jackson.core.JsonProcessingException;
+import org.apache.seatunnel.shade.com.fasterxml.jackson.databind.DeserializationFeature;
+import org.apache.seatunnel.shade.com.fasterxml.jackson.databind.ObjectMapper;
 import org.apache.seatunnel.shade.com.typesafe.config.ConfigException;
 import org.apache.seatunnel.shade.com.typesafe.config.ConfigFactory;
 import org.apache.seatunnel.shade.com.typesafe.config.ConfigOriginFactory;
@@ -29,19 +32,39 @@ import java.util.ArrayDeque;
 import java.util.Arrays;
 import java.util.Deque;
 import java.util.HashSet;
+import java.util.List;
 import java.util.Set;
+
+import static org.apache.seatunnel.common.utils.PlaceholderUtils.findPlaceholders;
 
 public class ConfigValueUtils {
 
     // Characters that may appear right before a start quote.
     private static final Set<Character> START_DELIMITERS =
-            new HashSet<>(Arrays.asList('=', ':', '{', '[', ','));
+            new HashSet<>(Arrays.asList(':', '{', '[', ',','\0'));
 
     // Characters that may appear right after an end quote.
     private static final Set<Character> END_DELIMITERS =
-            new HashSet<>(Arrays.asList(',', '}', ']', ':'));
+            new HashSet<>(Arrays.asList(',', '}', ']', ':','\0'));
 
     private ConfigValueUtils() {}
+
+    private static final ObjectMapper STRICT_MAPPER = new ObjectMapper();
+
+    static {
+        STRICT_MAPPER.enable(DeserializationFeature.FAIL_ON_TRAILING_TOKENS);
+        STRICT_MAPPER.enable(DeserializationFeature.FAIL_ON_READING_DUP_TREE_KEY);
+        //        STRICT_MAPPER.enable(DeserializationFeature.USE_BIG_DECIMAL_FOR_FLOATS);
+    }
+
+    private static boolean isStrictJson(String text) {
+        try {
+            STRICT_MAPPER.readValue(text, Object.class);
+            return true;
+        } catch (JsonProcessingException e) {
+            return false;
+        }
+    }
 
     /**
      * Parses a raw string value into a {@link ConfigValue}.
@@ -59,8 +82,8 @@ public class ConfigValueUtils {
      *
      * @param value the raw string value to parse
      * @return the parsed {@link ConfigValue}
-     * @throws ConfigException.BadValue if the value looks like a JSON object or array but fails to
-     *     parse
+     * @throws StructuredValueParseException if the value looks like a JSON object or array but
+     *     fails to parse
      */
     public static ConfigValue parseValue(String value) {
         if (value == null) {
@@ -97,45 +120,143 @@ public class ConfigValueUtils {
      * @return The parsed ConfigValue.
      * @throws StructuredValueParseException if the value is malformed.
      */
-    public static ConfigValue parseStructured(String value) {
-        try {
-            Config parsed = ConfigFactory.parseString("v = " + value);
-            return parsed.root().get("v");
-        } catch (ConfigException e) {
-            String sanitizedDetail = sanitizeExceptionDetail(e);
-            throw new StructuredValueParseException("Structured Value", sanitizedDetail, e);
+    private static ConfigValue parseStructured(String value) {
+        if (isStrictJson(value)) {
+            return buildConfigValue(value);
         }
+
+        List<int[]> placeholdersPos = findPlaceholders(value);
+        if (placeholdersPos.isEmpty()) {
+            throw new StructuredValueParseException(
+                    "Structured Value", "Not a standard json, please check your format!", null);
+        }
+        if (!isStrictJson(probeJson(value, placeholdersPos))) {
+            throw new StructuredValueParseException(
+                    "Structured Value",
+                    "Not a standard json with placeholders, please check your format!",
+                    null);
+        }
+
+        try {
+            return buildConfigValue(value);
+        } catch (ConfigException e) {
+            throw new StructuredValueParseException(
+                    "Structured Value", sanitizeExceptionDetail(e), e);
+        }
+    }
+
+    private static ConfigValue parseStructured2(String value) {
+        if (isStrictJson(value)) {
+            return buildConfigValue(value);
+        }
+
+        List<int[]> placeholdersPos;
+        String probed;
+        try {
+            placeholdersPos = findPlaceholders(value);
+            if (placeholdersPos.isEmpty()) {
+                throw new StructuredValueParseException(
+                        "Structured Value", "Not a standard json, please check your format!", null);
+            }
+            probed = probeJson(value, placeholdersPos);
+        } catch (PlaceholderUtils.PlaceholderSyntaxException e) {
+            throw new StructuredValueParseException("Structured Value", e.getMessage(), e);
+        }
+
+        if (!isStrictJson(probed)) {
+            throw new StructuredValueParseException(
+                    "Structured Value",
+                    "Not a standard json with placeholders, please check your format!",
+                    null);
+        }
+
+        try {
+            return buildConfigValue(value);
+        } catch (ConfigException e) {
+            throw new StructuredValueParseException(
+                    "Structured Value", sanitizeExceptionDetail(e), e);
+        }
+    }
+
+    private static ConfigValue buildConfigValue(String value) {
+        return ConfigFactory.parseString("v = " + value).root().get("v");
+    }
+
+    private static String escapeJsonString(String s) {
+        StringBuilder sb = new StringBuilder(s.length());
+        for (int i = 0; i < s.length(); i++) {
+            char c = s.charAt(i);
+            if (c == '\\' || c == '"') sb.append('\\');
+            sb.append(c);
+        }
+        return sb.toString();
+    }
+
+    private static char prevNonWhitespace(String s, int index) {
+        for (int i = index - 1; i >= 0; i--) {
+            if (!Character.isWhitespace(s.charAt(i))) return s.charAt(i);
+        }
+        return '\0';
+    }
+
+    private static char nextNonWhitespace(String s, int index) {
+        for (int i = index + 1; i < s.length(); i++) {
+            if (!Character.isWhitespace(s.charAt(i))) return s.charAt(i);
+        }
+        return '\0';
+    }
+
+
+    public static String probeJson(String input, List<int[]> placeholders) {
+        StringBuilder sb = new StringBuilder(input);
+        for (int k = placeholders.size() - 1; k >= 0; k--) {   // 后向替换，索引不偏移
+            int start = placeholders.get(k)[0];
+            int end = placeholders.get(k)[1];
+            char prev = prevNonWhitespace(input, start);
+            char next = nextNonWhitespace(input, end);
+
+            boolean leftOk = prev == '\0' || START_DELIMITERS.contains(prev);
+            boolean rightOk = next == '\0' || END_DELIMITERS.contains(next);
+            if (!leftOk || !rightOk) {
+                throw new PlaceholderUtils.PlaceholderSyntaxException(
+                        "Placeholder at index " + start
+                                + " is not at a valid JSON structural position");
+            }
+
+            String inner = input.substring(start + 2, end);   // 去掉 "${" 和 "}"
+            sb.replace(start, end + 1, "\"" + escapeJsonString(inner) + "\"");
+        }
+        return sb.toString();
     }
 
     /**
      * Parses a string value with configuration key context for better error reporting.
      *
      * <p>This method wraps {@link #parseStructured(String)} and converts parsing failures into a
-     * {@link ConfigException.BadValue} that includes the key/location, while strictly excluding the
-     * raw value content to prevent sensitive data leakage.
+     * {@link StructuredValueParseException} that includes the key/location, while strictly
+     * excluding the raw value content to prevent sensitive data leakage.
      *
      * @param key The configuration key (used for error reporting).
      * @param value The raw string value to parse.
      * @return The parsed ConfigValue.
-     * @throws ConfigException.BadValue if the value is malformed.
+     * @throws StructuredValueParseException if the value is malformed.
      */
     public static ConfigValue parseStructuredValueForKey(String key, String value) {
         try {
             return parseStructured(value);
         } catch (StructuredValueParseException e) {
-            // TODO: check if the key is sensitive field
             String errorMessage =
                     String.format(
-                            "Failed to parse value for key: %s. %s. "
-                                    + "If you intended to pass a Map/List, please check the syntax. "
-                                    + "If you intended to pass a plain string with comma, wrap the entire value in double quotes (e.g., \"your_value\"). ",
-                            key, e.getMessage());
+                            "Failed to parse value for key: '%s'. "
+                                    + "Expected a standard JSON object/array. "
+                                    + "HOCON syntax is not supported: use double-quoted keys and ':' separators.",
+                            key);
             throw new ConfigException.BadValue(
-                    ConfigOriginFactory.newSimple(), key, errorMessage, e);
+                    ConfigOriginFactory.newSimple(), key, errorMessage);
         }
     }
 
-    private static String sanitizeExceptionDetail(ConfigException e) {
+    private static String sanitizeExceptionDetail(Exception e) {
         String msg = e.getMessage();
         if (msg == null) return e.getClass().getSimpleName();
         return msg;
@@ -199,18 +320,13 @@ public class ConfigValueUtils {
      * @return the quote state after processing this character
      */
     public static boolean updateQuoteState(String value, int quoteIndex, boolean insideQuotes) {
-
-        boolean isStartWrapper = isStartWrapper(insideQuotes, value, quoteIndex);
-        boolean isEndWrapper = isEndWrapper(insideQuotes, value, quoteIndex);
-
-        if (isStartWrapper) {
-            insideQuotes = true;
-        } else if (isEndWrapper) {
-            insideQuotes = false;
+        if (isStartWrapper(insideQuotes, value, quoteIndex)) {
+            return true;
+        } else if (isEndWrapper(insideQuotes, value, quoteIndex)) {
+            return false;
         } else {
-            insideQuotes = !insideQuotes;
+            return !insideQuotes;
         }
-        return insideQuotes;
     }
 
     /**
@@ -261,7 +377,7 @@ public class ConfigValueUtils {
      *
      * <p>Returns {@code true} only if the value is wrapped in matching {@code {...}} or {@code
      * [...]}, all brackets are balanced (ignoring quotes), and—for objects—at least one top-level
-     * {@code ':'} or {@code '='} is present. Arrays are not element-validated; {@code [1]}, {@code
+     * {@code ':'} is present. Arrays are not element-validated; {@code [1]}, {@code
      * [0-9]}, and {@code []} are structured. Empty objects/arrays are structured.
      *
      * <p>{@code {"a":1}} and {@code [1,2]} return {@code true}; {@code {x}}, {@code {{x}}}, and
@@ -300,7 +416,7 @@ public class ConfigValueUtils {
                 if ((c == '}' && open != '{') || (c == ']' && open != '[')) {
                     return false;
                 }
-            } else if ((c == ':' || c == '=') && stack.size() == 1) {
+            } else if ((c == ':') && stack.size() == 1) {
                 hasKeyValue = true;
             }
         }

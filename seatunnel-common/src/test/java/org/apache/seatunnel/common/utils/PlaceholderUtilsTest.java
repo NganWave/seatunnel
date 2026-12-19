@@ -218,9 +218,9 @@ public class PlaceholderUtilsTest {
 
     @Test
     void testHasOnlyOnePlaceholder() {
-        assertTrue(PlaceholderUtils.hasOnlyOnePlaceholder("${k}"));
-        assertTrue(PlaceholderUtils.hasOnlyOnePlaceholder("${k:v}"));
-        assertFalse(PlaceholderUtils.hasOnlyOnePlaceholder("prefix_${k}_suffix"));
-        assertFalse(PlaceholderUtils.hasOnlyOnePlaceholder("${k1},${k2}"));
+        assertTrue(PlaceholderUtils.isPlaceholder("${k}"));
+        assertTrue(PlaceholderUtils.isPlaceholder("${k:v}"));
+        assertFalse(PlaceholderUtils.isPlaceholder("prefix_${k}_suffix"));
+        assertFalse(PlaceholderUtils.isPlaceholder("${k1},${k2}"));
     }
 }
