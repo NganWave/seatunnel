@@ -17,6 +17,7 @@
 
 package org.apache.seatunnel.common.utils;
 
+import org.apache.seatunnel.shade.com.fasterxml.jackson.core.JsonParser;
 import org.apache.seatunnel.shade.com.fasterxml.jackson.core.JsonProcessingException;
 import org.apache.seatunnel.shade.com.fasterxml.jackson.databind.DeserializationFeature;
 import org.apache.seatunnel.shade.com.fasterxml.jackson.databind.ObjectMapper;
@@ -52,7 +53,7 @@ public class ConfigValueUtils {
 
     static {
         STRICT_MAPPER.enable(DeserializationFeature.FAIL_ON_TRAILING_TOKENS);
-        STRICT_MAPPER.enable(DeserializationFeature.FAIL_ON_READING_DUP_TREE_KEY);
+        STRICT_MAPPER.configure(JsonParser.Feature.STRICT_DUPLICATE_DETECTION, true);
         //        STRICT_MAPPER.enable(DeserializationFeature.USE_BIG_DECIMAL_FOR_FLOATS);
     }
 
